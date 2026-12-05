@@ -1561,3 +1561,10 @@ PROMPTS["3_plan_repair"] = """Ты — редактор-структуратор
 
 ВЫВЕДИ ТОЛЬКО ПОЛНЫЙ ПЛАН. Не добавляй вступление или комментарии до/после него.
 """
+
+# Настройки внешнего научного поиска для режима одной большой статьи.
+RESEARCH_ENABLED = True
+RESEARCH_MAX_QUERIES = 6
+RESEARCH_RESULTS_PER_PROVIDER = 5
+RESEARCH_MAX_CANDIDATES = 24
+RESEARCH_REQUEST_TIMEOUT = 35
