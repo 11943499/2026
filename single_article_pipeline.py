@@ -18,18 +18,37 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Any
 
+from config import (
+    RESEARCH_ENABLED,
+    RESEARCH_MAX_QUERIES,
+    RESEARCH_RESULTS_PER_PROVIDER,
+    RESEARCH_MAX_CANDIDATES,
+    RESEARCH_REQUEST_TIMEOUT,
+)
+
 
 def timestamp_seconds(line: str):
-    match = re.match(r"\s*(\d{1,2}):(\d{2})", line)
+    """Parse MM:SS and HH:MM:SS timestamps at the start of a transcript line."""
+    match = re.match(r"^\\s*(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})(?!\\d)", line)
     if not match:
         return None
-    return int(match.group(1)) * 60 + int(match.group(2))
+    hours = int(match.group(1) or 0)
+    minutes = int(match.group(2))
+    seconds = int(match.group(3))
+    if match.group(1) is not None:
+        return hours * 3600 + minutes * 60 + seconds
+    return minutes * 60 + seconds
 
 
 def fmt_time(seconds):
     if seconds is None:
         return "не определено"
-    return f"{seconds // 60:02d}:{seconds % 60:02d}"
+    seconds = max(0, int(seconds))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
 
 
 def _split_plain_text(source: str, target_chars: int):
@@ -142,16 +161,17 @@ def _extract_source_window(source: str, start_value: str, end_value: str, fallba
     end = _time_value(end_value)
     lines = source.splitlines()
     timed = []
-    for line in lines:
+    for line_index, line in enumerate(lines):
         stamp = timestamp_seconds(line)
         if stamp is not None:
-            timed.append((stamp, line))
+            timed.append((stamp, line_index))
     if start is not None and end is not None and end >= start and timed:
-        # A modest overlap keeps the transition into/out of a topic from being clipped.
+        # Keep untimed lines between the first and last selected timestamps too.
         lo, hi = max(0, start - 45), end + 45
-        selected = [line for stamp, line in timed if lo <= stamp <= hi]
-        if selected:
-            return "\n".join(selected)
+        selected_indices = [line_index for stamp, line_index in timed if lo <= stamp <= hi]
+        if selected_indices:
+            first_index, last_index = min(selected_indices), max(selected_indices)
+            return "\\n".join(lines[first_index:last_index + 1])
     n = len(lines)
     if not n:
         return source
@@ -1183,7 +1203,7 @@ support допускает только: supports, partly_supports, contradicts,
     # 8. Convert the editorial map into an explicit coverage plan, then draft section by section.
     # This prevents a single monolithic generation call from silently compressing a long source.
     map_ids = sorted(set(UNIT_ID_RE.findall(final_map)))
-    source_words = len(re.findall(r"\w+", re.sub(r"(?m)^\s*\d{1,2}:\d{2}", "", source)))
+    source_words = len(re.findall(r"\w+", re.sub(r"(?m)^\s*(?:\d{1,2}:)?\d{1,2}:\d{2}(?:\s+|$)", "", source)))
     target_article_words = max(1800, min(3800, int(source_words * 0.33)))
     coverage_prompt = f"""Ты — продюсер редакционной структуры. Подготовь машинно-читаемый ПЛАН ПОКРЫТИЯ для одной статьи.
 
@@ -1228,7 +1248,7 @@ support допускает только: supports, partly_supports, contradicts,
 }}
 
 Правила:
-- Должно быть 6–8 разделов, в общей последовательности «ПРИШЁЛ», «УВИДЕЛ», «ПОБЕДИЛ».
+- Должно быть 5–8 разделов, в общей последовательности «ПРИШЁЛ», «УВИДЕЛ», «ПОБЕДИЛ».
 - Все ID из списка должны быть назначены одному разделу или явно указаны в intentional_omissions с причиной.
 - Не исключай центральные тезисы M, рекомендации R и различия D. Примеры E можно опустить лишь при реальной второстепенности.
 - Распределяй ID по одному основному месту, чтобы не повторять объяснения.
@@ -1478,7 +1498,7 @@ support допускает только: supports, partly_supports, contradicts,
 
     article_title = str(coverage_plan.get("title") or title_hint or "Авторская статья").strip()
     article = "# " + article_title + "\n\n" + "\n\n".join(article_parts)
-    article += f"\n\n---\n\nЕсли вы чувствуете, что зашли в тупик в отношениях с ребёнком или хотите глубже разобраться в особенностях его развития, можно обсудить вашу ситуацию на [индивидуальной консультации]({consultation_url}).\n\nСпасибо, что дочитали статью до конца. Берегите себя и своих близких.\n\n**Александр Ковальчук**"
+    article += f"\n\n---\n\nЕсли после этой статьи вы яснее увидели собственную ситуацию, но пока не понимаете, как действовать именно в вашем случае, её можно спокойно разобрать на [индивидуальной консультации]({consultation_url}).\n\nСпасибо, что дочитали статью до конца. Берегите себя и своих близких.\n\n**Александр Ковальчук**"
     _save(out_dir / "08_article_draft.md", article)
 
     # 9. Audit against the full source, final map and explicit ID coverage; a REVIEW is not a pass.
@@ -1583,7 +1603,7 @@ support допускает только: supports, partly_supports, contradicts,
 
     bibliography, used_research_ids = _format_used_references(article, research_evidence, research_sources)
     if bibliography:
-        cta_position = article.rfind("Если вы чувствуете, что зашли в тупик")
+        cta_position = article.rfind("[индивидуальной консультации]")
         divider_position = article.rfind("\n---\n", 0, cta_position) if cta_position >= 0 else -1
         if divider_position >= 0:
             article = article[:divider_position].rstrip() + "\n\n" + bibliography + article[divider_position:]
@@ -1607,7 +1627,12 @@ support допускает только: supports, partly_supports, contradicts,
     metrics["coverage_unit_ids"] = map_ids
     metrics["intentional_omission_count"] = len(omissions) if isinstance(omissions, list) else 0
     metrics["map_final_audit_status"] = "OK" if re.search(r"(?m)^\s*\[OK\]", map_final_audit) else "REVIEW"
-    metrics["article_audit_status"] = "FIX" if re.search(r"(?m)^\s*\[FIX\]", article_audit) else "OK"
+    if re.search(r"(?m)^\s*\[FIX\]", article_audit):
+        metrics["article_audit_status"] = "FIX"
+    elif re.search(r"(?m)^\s*\[OK\]", article_audit):
+        metrics["article_audit_status"] = "OK"
+    else:
+        metrics["article_audit_status"] = "REVIEW"
     metrics["final_audit_status"] = "OK" if re.search(r"(?m)^\s*\[OK\]", final_audit) else "REVIEW"
     metrics["quality_gate_passed"] = (
         metrics.get("coverage_plan_validated", False)
