@@ -1674,15 +1674,6 @@ def build_docx(md_text, pipe, style, session_dir, file_stem):
                 width=1024,
                 height=680,
             ).images
-            if not generated:
-                placeholder = alt_ru or "Место для иллюстрации"
-                paragraph = doc.add_paragraph()
-                paragraph.alignment = 1
-                run = paragraph.add_run(f"[Иллюстрация не создана: {placeholder}]")
-                run.italic = True
-                image_index += 1
-                continue
-
             resampling = getattr(Image, "Resampling", Image)
             generated[0].resize((SITE_IMG_W, SITE_IMG_H), resampling.LANCZOS).save(
                 image_path,
@@ -1690,15 +1681,14 @@ def build_docx(md_text, pipe, style, session_dir, file_stem):
                 quality=85,
                 optimize=True,
             )
+            if alt_ru:
+                alt_list.append(f"{image_name}: {alt_ru}")
+
             image_paragraph = doc.add_paragraph()
             image_paragraph.alignment = 1
             image_paragraph.paragraph_format.space_before = Pt(8)
             image_paragraph.paragraph_format.space_after = Pt(12)
-            image_paragraph.add_run().add_picture(image_path, width=Inches(6.0))
-            images_generated += 1
-            image_index += 1
-            if alt_ru:
-                alt_list.append(f"{image_name}: {alt_ru}")
+            add_runs(quote_paragraph, quote_text, italic=True, color=RGBColor(0x24, 0x47, 0x6E))
         elif text.startswith("- ") or text.startswith("• ") or (text.startswith("* ") and not text.startswith("**")):
             bullet = doc.add_paragraph(style="List Bullet")
             bullet.paragraph_format.space_after = Pt(6)
