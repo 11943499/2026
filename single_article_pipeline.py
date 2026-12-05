@@ -29,7 +29,7 @@ from config import (
 
 def timestamp_seconds(line: str):
     """Parse MM:SS and HH:MM:SS timestamps at the start of a transcript line."""
-    match = re.match(r"^\\s*(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})(?!\\d)", line)
+    match = re.match(r"^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?!\d)", line)
     if not match:
         return None
     hours = int(match.group(1) or 0)
@@ -171,7 +171,7 @@ def _extract_source_window(source: str, start_value: str, end_value: str, fallba
         selected_indices = [line_index for stamp, line_index in timed if lo <= stamp <= hi]
         if selected_indices:
             first_index, last_index = min(selected_indices), max(selected_indices)
-            return "\\n".join(lines[first_index:last_index + 1])
+            return "\n".join(lines[first_index:last_index + 1])
     n = len(lines)
     if not n:
         return source
