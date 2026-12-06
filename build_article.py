@@ -1594,35 +1594,27 @@ def load_sdxl():
 
 
 def build_docx(md_text, pipe, style, session_dir, file_stem):
-    """Собирает Word и генерирует изображения. Не вызывает Ollama изнутри."""
-    md_text = re.sub(
-        r"\[SEO_META\].*?\[/SEO_META\]", "", md_text,
-        flags=re.DOTALL | re.IGNORECASE,
-    ).strip()
-
+    """Собирает Word и генерирует каждую иллюстрацию из маркера IMAGE_PROMPT."""
+    md_text = re.sub(r"\[SEO_META\].*?\[/SEO_META\]", "", md_text, flags=re.DOTALL | re.IGNORECASE).strip()
+    if pipe is None:
+        raise RuntimeError("Для вставки изображений в DOCX необходима загруженная SDXL-модель.")
     doc = Document()
     normal = doc.styles["Normal"]
     normal.font.name = "Arial"
     normal.font.size = Pt(11.5)
     normal.paragraph_format.space_after = Pt(10)
     normal.paragraph_format.line_spacing = 1.3
-
     image_index = 1
     images_generated = 0
     used_prompts = []
     alt_list = []
-    prompt_regex = re.compile(
-        r"(?:IMAGE_PROMPT|ИЛЛЮСТРАЦИЯ|Промпт|Prompt)[\]\*\s]*:\s*([^\n]+)",
-        re.IGNORECASE,
-    )
+    prompt_regex = re.compile(r"(?:IMAGE_PROMPT|ИЛЛЮСТРАЦИЯ|Промпт|Prompt)[\]\*\s]*:\s*([^\n]+)", re.IGNORECASE)
     numbered_regex = re.compile(r"^(\d+)[\.)]\s+(.*)")
     output_path = os.path.join(session_dir, f"{file_stem}.docx")
-
     for line in md_text.splitlines():
         text = line.strip()
         if not text:
             continue
-
         if text.startswith("# "):
             doc.add_heading(text[2:].replace("*", "").strip(), level=0)
         elif text.startswith("## "):
@@ -1639,55 +1631,41 @@ def build_docx(md_text, pipe, style, session_dir, file_stem):
                 continue
             raw_line = match.group(1).strip("`* []" + GT)
             alt_match = re.search(r"\|\s*ALT_RU:\s*(.*)$", raw_line, re.IGNORECASE)
-            if alt_match:
-                raw_prompt = raw_line[:alt_match.start()].strip()
-                alt_ru = alt_match.group(1).strip()
-            else:
-                raw_prompt = raw_line
-                alt_ru = ""
+            raw_prompt = raw_line[:alt_match.start()].strip() if alt_match else raw_line
+            alt_ru = alt_match.group(1).strip() if alt_match else ""
             if not raw_prompt:
                 continue
-
             image_name = f"{file_stem}_img_{image_index}.jpg"
             image_path = os.path.join(session_dir, image_name)
-            info = f"Иллюстрация #{image_index} ({image_name}):\nПромпт: {raw_prompt}"
-            if alt_ru:
-                info += f"\nALT: {alt_ru}"
-            used_prompts.append(info + "\n")
-
-            if pipe is None:
-                # Text/Word generation must remain usable when optional SDXL dependencies are absent.
-                placeholder = alt_ru or "Место для иллюстрации"
-                paragraph = doc.add_paragraph()
-                paragraph.alignment = 1
-                run = paragraph.add_run(f"[Место для иллюстрации: {placeholder}]")
-                run.italic = True
-                image_index += 1
-                continue
-
             print(f"   -> Генерация {image_name}: {raw_prompt[:55]}...")
-            generated = pipe(
-                prompt=raw_prompt + style["suffix"],
-                negative_prompt=NEG_PROMPT,
-                num_inference_steps=25,
-                guidance_scale=6.5,
-                width=1024,
-                height=680,
-            ).images
+            generated = pipe(prompt=raw_prompt + style["suffix"], negative_prompt=NEG_PROMPT,
+                num_inference_steps=25, guidance_scale=6.5, width=1024, height=680).images
+            if not generated:
+                raise RuntimeError(f"SDXL не вернула изображение для маркера #{image_index}.")
             resampling = getattr(Image, "Resampling", Image)
             generated[0].resize((SITE_IMG_W, SITE_IMG_H), resampling.LANCZOS).save(
-                image_path,
-                format="JPEG",
-                quality=85,
-                optimize=True,
-            )
+                image_path, format="JPEG", quality=85, optimize=True)
+            info = f"Картинка #{image_index} ({image_name}):\nПромпт: {raw_prompt}"
             if alt_ru:
+                info += f"\nSEO Alt-тег: {alt_ru}"
                 alt_list.append(f"{image_name}: {alt_ru}")
-
+            used_prompts.append(info + "\n")
             image_paragraph = doc.add_paragraph()
             image_paragraph.alignment = 1
             image_paragraph.paragraph_format.space_before = Pt(8)
             image_paragraph.paragraph_format.space_after = Pt(12)
+            image_run = image_paragraph.add_run()
+            picture = image_run.add_picture(image_path, width=Inches(4.8))
+            if alt_ru:
+                picture._inline.docPr.set("descr", alt_ru)
+            image_index += 1
+            images_generated += 1
+        elif text.startswith(GT + " ") or text.startswith("[QUOTE]"):
+            quote_text = text.lstrip(GT).replace("[QUOTE]", "").strip()
+            quote_paragraph = doc.add_paragraph()
+            quote_paragraph.paragraph_format.left_indent = Inches(0.45)
+            quote_paragraph.paragraph_format.space_before = Pt(10)
+            quote_paragraph.paragraph_format.space_after = Pt(14)
             add_runs(quote_paragraph, quote_text, italic=True, color=RGBColor(0x24, 0x47, 0x6E))
         elif text.startswith("- ") or text.startswith("• ") or (text.startswith("* ") and not text.startswith("**")):
             bullet = doc.add_paragraph(style="List Bullet")
@@ -1700,14 +1678,11 @@ def build_docx(md_text, pipe, style, session_dir, file_stem):
             add_runs(numbered, match.group(2).strip())
         else:
             add_runs(doc.add_paragraph(), text)
-
     if used_prompts:
         save_text(os.path.join(session_dir, f"{file_stem}_prompts.txt"), "\n".join(used_prompts))
-
     doc.save(output_path)
-    print(f"   [OK] Word сохранён: {output_path} (создано иллюстраций: {images_generated}; мест для иллюстраций: {image_index - 1})")
+    print(f"   [OK] Word сохранён: {output_path} (иллюстраций: {images_generated})")
     return alt_list
-
 
 def cleanup_sdxl(pipe):
     # Объект pipe остаётся в области видимости вызывающей функции; переносим веса на CPU,
@@ -1981,12 +1956,7 @@ def main():
         print("[SEO] Подготовка SEO; далее необязательная сборка Word и иллюстраций...")
         seo_path = generate_seo_file(article, session_dir, "article")
         unload_ollama_model(OLLAMA_MODEL)
-        pipe = None
-        try:
-            pipe = load_sdxl()
-        except RuntimeError as exc:
-            print(f"[SDXL пропущен] {exc}")
-            print("   Продолжаю без генерации изображений: Word и текстовые материалы всё равно будут сохранены.")
+        pipe = load_sdxl()
         try:
             alt_list = build_docx(article, pipe, style, session_dir, "article")
             append_alt_to_seo(seo_path, alt_list)
