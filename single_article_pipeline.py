@@ -18,6 +18,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Any
 
+from config import (
+    RESEARCH_ENABLED,
+    RESEARCH_MAX_QUERIES,
+    RESEARCH_RESULTS_PER_PROVIDER,
+    RESEARCH_MAX_CANDIDATES,
+    RESEARCH_REQUEST_TIMEOUT,
+)
+
 
 def timestamp_seconds(line: str):
     match = re.match(r"\s*(\d{1,2}):(\d{2})", line)
