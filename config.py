@@ -884,7 +884,8 @@ PROMPTS = {'1': '    Ты — внимательный литературный 
              '5. SEO ТЕГИ (ключевые слова статьи): <5-8 конкретных тегов через запятую; от широких '
              'к узким, без повторов и нерелевантных общих слов>\n'
              '6. URL (вкладка SEO -> Удобный для пользователя URL): '
-             '<url-statyi-translitom-cherez-defis-strochnymi-bukvami>\n'             '\n'
+             '<url-statyi-translitom-cherez-defis-strochnymi-bukvami>\n'
+             '\n'
              'Текст статьи:\n'
              '{text}',
  '3_retrieval_queries': 'Ты — редактор-исследователь. Подготовь поисковые запросы к исходной '
